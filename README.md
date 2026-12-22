@@ -51,8 +51,4 @@ flutter test
 flutter build apk --release
 ```
 
-## Team
 
-- [Name]
-- [Name]
-- [Name]
