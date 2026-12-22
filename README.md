@@ -1,115 +1,58 @@
-# احجز ملعبك — Football Pitch Booking
+# Kora Booking
 
-Flutter + Firebase app (Mobile Programming course, Alexandria National University).
+A football pitch booking app for Alexandria, built with Flutter and Firebase for our Mobile Programming course at Alexandria National University.
 
-## Features
-- **Player:** search/filter pitches, map, live weather for the match hour, book an hour (no double booking),
-  cancel up to 2 hours before, on-device receipt OCR (ML Kit), open matches to find players,
-  chat with the owner (read receipts), ratings.
-- **Pitch owner (`PitchOwner` class):** add/edit/delete pitches (photo, map location), confirm/reject bookings,
-  confirmed bookings total, chat.
-- **Admin:** statistics, approve/reject pitches, block users, see all bookings.
-- **Firebase:** Auth, Firestore (real-time + offline cache), Storage, custom security rules,
-  FCM + Cloud Functions (optional).
-- **External API:** Open-Meteo forecast and geocoding.
+## What it does
 
-## Structure
-```
-lib/models  lib/services  lib/providers  lib/screens  lib/widgets
-```
+**Players** can search pitches, check the location and weather, book an hour and cancel up to 2 hours before it. They can also upload a transfer receipt, look for extra players, chat with the owner and leave a rating.
 
-## طريقة التشغيل على Android Studio
+**Pitch owners** add their pitches, accept or reject booking requests and see their confirmed total.
 
-### 1) تجهيز الجهاز (مرة واحدة)
-1. نزّل Flutter SDK من docs.flutter.dev وضيف `flutter\bin` للـ PATH.
-2. نزّل Android Studio، ومن Settings > Plugins سطّب **Flutter** (هيسطّب Dart معاه).
-3. من SDK Manager > SDK Tools علّم على **Android SDK Command-line Tools**.
-4. في الترمنال: `flutter doctor --android-licenses` وبعدها `flutter doctor`.
-5. نزّل Node.js (لازم لأدوات Firebase).
+**Admins** approve new pitches, block users and follow bookings and stats.
 
-### 2) فتح المشروع
-فك الضغط (في مسار من غير حروف عربي أو مسافات)، افتح الفولدر `kora` من Android Studio، وفي الـ Terminal:
-```
-flutter create . --org com.anu --project-name kora_booking --platforms android
-flutter pub get
-```
-الأمر الأول بيعمل فولدر `android` ومش بيمسح الكود الموجود.
+Two people can't book the same pitch at the same hour: each slot has one document ID, and the Firestore rules refuse to overwrite it.
 
-بعدها افتح `android/app/src/main/AndroidManifest.xml` وضيف فوق سطر `<application`:
-```xml
-<uses-permission android:name="android.permission.INTERNET"/>
-```
+## Built with
 
-### 3) Firebase
-1. من console.firebase.google.com اعمل Project جديد.
-2. Authentication > Sign-in method > فعّل **Email/Password**.
-3. Firestore Database > Create database (production mode).
-4. في الترمنال:
-```
-npm install -g firebase-tools
-firebase login
-dart pub global activate flutterfire_cli
-flutterfire configure
-```
-اختار المشروع و Android. ده بيكتب `lib/firebase_options.dart` الحقيقي.
-(لو `flutterfire` مش متعرف، ضيف `%LOCALAPPDATA%\Pub\Cache\bin` للـ PATH.)
+Flutter, Provider, Firebase (Auth, Firestore, Storage), Open-Meteo, OpenStreetMap and Google ML Kit.
 
-5. Firestore > Rules: الصق محتوى `firestore.rules` ودوس **Publish**. من غير الخطوة دي التطبيق هيقول مش مسموح.
+## Running it
 
-**صور الملاعب (اختياري):** Firebase Storage بقى محتاج خطة Blaze (فيها بطاقة دفع).
-لو فعّلتها الصق `storage.rules`. لو لأ، استخدم خانة "لينك صورة".
+You need Flutter, Android Studio and Node.js.
 
-### 4) حسابات الأدمن وصاحب الملعب واليوزر
-1. Project settings > Service accounts > **Generate new private key**.
-2. سمّي الملف `serviceAccountKey.json` وحطه في `tool/seed/`. **متترفعوش على GitHub.**
-3. شغّل:
+1. Get the packages (the first command is only needed if the Android build files are missing):
+   ```
+   flutter create . --org com.anu --project-name kora_booking --platforms android
+   flutter pub get
+   ```
+2. Add `<uses-permission android:name="android.permission.INTERNET"/>` above `<application` in `android/app/src/main/AndroidManifest.xml`.
+3. Create a Firebase project, enable Email/Password sign-in and create a Firestore database.
+4. Run `flutterfire configure`, then publish `firestore.rules` from the Firebase console.
+5. Run `flutter run`.
+
+Photo upload needs Firebase Storage (Blaze plan). Without it, paste an image link instead.
+
+## Demo data
+
+Put your `serviceAccountKey.json` in `tool/seed/` (never commit it), then:
+
 ```
 cd tool/seed
 npm install
 node seed.mjs
-cd ../..
 ```
 
-| الدور | الإيميل | الباسورد |
-|---|---|---|
-| Admin | admin@kora.com | Admin@123456 |
-| Owner | owner@kora.com | Owner@123456 |
-| Player | player@kora.com | User@123456 |
+This creates sample pitches and three test accounts (admin, owner and player). Their logins are in `seed.mjs`. Change them if the project stays online.
 
-دي باسوردات تجريبية مكتوبة في الكود، غيّرها لو الريبو public والمشروع فضل شغال.
+## Tests and APK
 
-بديل من غير السكريبت: اعمل حساب من التطبيق، ومن Firestore > users غيّر `role` لـ `admin`.
-
-### 5) التشغيل
-- Device Manager > Create Device (مثلًا Pixel 7)، أو وصّل موبايلك وفعّل USB debugging.
-- اختار الجهاز من فوق ودوس ▶ (أو `flutter run`).
-- الاختبارات: `flutter test`
-
-### 6) ملف APK
 ```
+flutter test
 flutter build apk --release
 ```
-هتلاقيه في `build/app/outputs/flutter-apk/app-release.apk`.
 
-### 7) الإشعارات (اختياري، محتاج Blaze)
-```
-cd functions && npm install && cd ..
-firebase deploy --only functions --project YOUR_PROJECT_ID
-```
+## Team
 
-### مشاكل شائعة
-| المشكلة | الحل |
-|---|---|
-| `Run "flutterfire configure" first` | اعمل الخطوة 3 |
-| `permission-denied` | انشر `firestore.rules` |
-| خطأ `minSdkVersion` | في `android/app/build.gradle.kts` خلي `minSdk = 23` أو الرقم المطلوب في الرسالة |
-| `pub get` فشل بسبب version | `flutter upgrade` وبعدها `flutter pub upgrade --major-versions` |
-
-## GitHub
-```
-git init
-git add .
-git commit -m "Initial project"
-git remote add origin <repo-url>
-git push -u origin main
-```
+- [Name]
+- [Name]
+- [Name]
