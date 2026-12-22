@@ -1,0 +1,130 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function me() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
+    function isAdmin() { return signedIn() && me().role == 'admin'; }
+    function active() { return signedIn() && me().blocked == false; }
+    function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
+
+    match /users/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.role in ['player', 'owner']
+        && request.resource.data.blocked == false;
+      allow update: if isAdmin()
+        || (signedIn() && request.auth.uid == uid
+            && changed().hasOnly(['name', 'phone', 'paymentNumber', 'fcmToken']));
+    }
+
+    match /pitches/{pitchId} {
+      allow read: if signedIn() && (resource.data.status == 'approved'
+        || resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if active() && me().role == 'owner'
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.pricePerHour > 0;
+      allow update: if isAdmin()
+        || (active() && resource.data.ownerId == request.auth.uid
+            && !changed().hasAny(['status', 'ownerId']));
+      allow delete: if signedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+
+      match /reviews/{uid} {
+        allow read: if signedIn();
+        allow create, update: if active() && request.auth.uid == uid
+          && request.resource.data.rating is int
+          && request.resource.data.rating >= 1 && request.resource.data.rating <= 5;
+      }
+    }
+
+    // One document per pitch/date/hour. Creating over an existing one counts
+    // as an update, which is never allowed: no double booking.
+    match /slots/{slotId} {
+      allow read: if signedIn();
+      allow create: if active()
+        && request.resource.data.userId == request.auth.uid
+        && slotId == request.resource.data.pitchId + '_' + request.resource.data.date
+                     + '_' + string(request.resource.data.hour)
+        && getAfter(/databases/$(database)/documents/bookings/$(request.resource.data.bookingId))
+             .data.userId == request.auth.uid;
+      // Only freed together with cancelling/rejecting its booking.
+      allow delete: if signedIn() && (resource.data.userId == request.auth.uid
+          || resource.data.ownerId == request.auth.uid || isAdmin())
+        && getAfter(/databases/$(database)/documents/bookings/$(resource.data.bookingId))
+             .data.status in ['rejected', 'cancelled'];
+    }
+
+    match /bookings/{bookingId} {
+      allow read: if signedIn() && (resource.data.userId == request.auth.uid
+        || resource.data.ownerId == request.auth.uid
+        || resource.data.isOpen == true
+        || isAdmin());
+
+      allow create: if active()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.isOpen == false
+        && request.resource.data.joinedIds.size() == 0
+        && validPitch(request.resource.data)
+        && getAfter(slotPath(request.resource.data)).data.bookingId == bookingId;
+
+      // Pitch owner: confirm / reject / cancel.
+      allow update: if active() && resource.data.ownerId == request.auth.uid
+        && changed().hasOnly(['status'])
+        && ((resource.data.status == 'pending'
+              && request.resource.data.status in ['confirmed', 'rejected', 'cancelled'])
+            || (resource.data.status == 'confirmed' && request.resource.data.status == 'cancelled'));
+
+      // Player who booked: cancel, open the match, attach a receipt amount.
+      allow update: if active() && resource.data.userId == request.auth.uid
+        && ((changed().hasOnly(['status']) && request.resource.data.status == 'cancelled'
+              && resource.data.status in ['pending', 'confirmed'])
+            || changed().hasOnly(['isOpen', 'playersNeeded', 'receiptAmount']));
+
+      // Another player: join (only himself, while there is room) or leave.
+      allow update: if active() && resource.data.userId != request.auth.uid
+        && resource.data.isOpen == true && resource.data.status == 'confirmed'
+        && changed().hasOnly(['joinedIds'])
+        && ((request.resource.data.joinedIds.toSet().difference(resource.data.joinedIds.toSet())
+               == [request.auth.uid].toSet()
+             && request.resource.data.joinedIds.size() == resource.data.joinedIds.size() + 1
+             && request.resource.data.joinedIds.size() <= resource.data.playersNeeded)
+          || (resource.data.joinedIds.toSet().difference(request.resource.data.joinedIds.toSet())
+               == [request.auth.uid].toSet()
+             && request.resource.data.joinedIds.size() == resource.data.joinedIds.size() - 1));
+    }
+
+    function slotPath(b) {
+      return /databases/$(database)/documents/slots/$(b.pitchId + '_' + b.date + '_' + string(b.hour));
+    }
+    function validPitch(b) {
+      let p = get(/databases/$(database)/documents/pitches/$(b.pitchId)).data;
+      return p.status == 'approved' && p.ownerId == b.ownerId && p.pricePerHour == b.price
+        && b.hour >= p.openHour && b.hour < p.closeHour;
+    }
+
+    match /chats/{chatId} {
+      allow read: if signedIn() && request.auth.uid in resource.data.participants;
+      allow create: if active() && request.auth.uid == request.resource.data.playerId
+        && chatId == request.resource.data.pitchId + '_' + request.auth.uid
+        && request.resource.data.participants
+             == [request.auth.uid, request.resource.data.ownerId]
+        && get(/databases/$(database)/documents/pitches/$(request.resource.data.pitchId)).data.ownerId
+             == request.resource.data.ownerId;
+      allow update: if active() && request.auth.uid in resource.data.participants
+        && !changed().hasAny(['participants', 'playerId', 'ownerId', 'pitchId']);
+
+      match /messages/{messageId} {
+        function chat() { return get(/databases/$(database)/documents/chats/$(chatId)).data; }
+        allow read: if signedIn() && request.auth.uid in chat().participants;
+        allow create: if active() && request.auth.uid in chat().participants
+          && request.resource.data.senderId == request.auth.uid;
+        // Read receipt: only the receiver may mark a message as read.
+        allow update: if signedIn() && request.auth.uid in chat().participants
+          && resource.data.senderId != request.auth.uid
+          && changed().hasOnly(['read']);
+      }
+    }
+  }
+}
